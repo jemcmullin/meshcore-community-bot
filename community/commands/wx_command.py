@@ -1090,10 +1090,7 @@ class WxCommand(BaseCommand):
 
             # Extract additional useful info from detailed forecast
             self.extract_humidity(detailed_forecast)
-            # Keep the original short forecast available for categorical PoP fallback.
-            precip_chance = self.extract_precip_chance(
-                f"{_sf_raw} {detailed_forecast}"
-            )
+            precip_chance = self._noaa_period_precip_probability(current)
 
             # Create compact but complete weather string with emoji
             weather_emoji = self.get_weather_emoji(_sf_raw, night=self._noaa_period_is_night(current))  # use raw for accurate emoji
@@ -1118,8 +1115,8 @@ class WxCommand(BaseCommand):
             current_period_max = max_length - 10
             weather = self._add_period_details(weather, detailed_forecast, 0, max_length=current_period_max, observation_data=observation_data)
 
-            # Also add precipitation chance if available (not in helper function)
-            if precip_chance and self._count_display_width(weather) < current_period_max:
+            # Also add NOAA's precipitation probability if available.
+            if precip_chance is not None and self._count_display_width(weather) < current_period_max:
                 weather += f" 🌦️{precip_chance}%"
 
             # Also add UV index if available (not in helper function)
@@ -1253,7 +1250,13 @@ class WxCommand(BaseCommand):
                     # Only add details to additional periods if current period is under max_length - 20 chars
                     # This ensures we prioritize current period details first
                     if current_weather_len < max_length - 20:
-                        period_str = self._add_period_details(period_str, period_detailed, current_weather_len, max_length=max_length)
+                        period_str = self._add_period_details(
+                            period_str,
+                            period_detailed,
+                            current_weather_len,
+                            max_length=max_length,
+                            precip_probability=self._noaa_period_precip_probability(period),
+                        )
 
                     # Only add if we have space (using display width)
                     # Be more conservative - only add if current period is reasonable length
@@ -1316,7 +1319,13 @@ class WxCommand(BaseCommand):
                     # Only add details to additional periods if current period is under max_length - 20 chars
                     # This ensures we prioritize current period details first
                     if current_weather_len < max_length - 20:
-                        period_str = self._add_period_details(period_str, period_detailed, current_weather_len, max_length=max_length)
+                        period_str = self._add_period_details(
+                            period_str,
+                            period_detailed,
+                            current_weather_len,
+                            max_length=max_length,
+                            precip_probability=self._noaa_period_precip_probability(period),
+                        )
 
                     # Only add if we have space (using display width)
                     # Be more conservative - only add if current period is reasonable length
@@ -1407,7 +1416,13 @@ class WxCommand(BaseCommand):
                     # This ensures we prioritize current period details first
                     if current_weather_len < max_length - 20:
                         max_chars = max_length - 2 if (is_current_tonight or is_current_night) else max_length
-                        period_str = self._add_period_details(period_str, period_detailed, current_weather_len, max_chars)
+                        period_str = self._add_period_details(
+                            period_str,
+                            period_detailed,
+                            current_weather_len,
+                            max_chars,
+                            precip_probability=self._noaa_period_precip_probability(period),
+                        )
 
                     # Only add if we have space (using display width, prioritize current period)
                     # Be more aggressive about adding tomorrow_period when current is Tonight and we have space
@@ -1540,9 +1555,7 @@ class WxCommand(BaseCommand):
                 short_forecast = self._clean_forecast_wording(period.get('shortForecast', ''))
                 wind_speed = period.get('windSpeed', '')
                 wind_direction = period.get('windDirection', '')
-                precip_prob = period.get('probabilityOfPrecipitation', {}).get('value')
-                if precip_prob is None:
-                    precip_prob = self.extract_precip_chance(period.get('shortForecast', ''))
+                precip_prob = self._noaa_period_precip_probability(period)
 
                 # Format time (e.g., "2PM", "10AM")
                 time_str = ""
@@ -1877,7 +1890,15 @@ class WxCommand(BaseCommand):
         return "Very Low"
 
 
-    def _add_period_details(self, period_str: str, detailed_forecast: str, current_weather_length: int, max_length: int = 130, observation_data: dict = None) -> str:
+    def _add_period_details(
+        self,
+        period_str: str,
+        detailed_forecast: str,
+        current_weather_length: int,
+        max_length: int = 130,
+        observation_data: dict = None,
+        precip_probability=None,
+    ) -> str:
         """Add additional details (humidity, dew point, visibility, etc.) to a period string
 
         Args:
@@ -1919,9 +1940,6 @@ class WxCommand(BaseCommand):
         if not pressure:
             pressure = self.extract_pressure(detailed_forecast)
 
-        # Always try to get precip_prob from detailed forecast (not in observation data)
-        precip_prob = self.extract_precip_probability(detailed_forecast)
-
         # Add wind gusts if available and space allows
         if wind_gusts:
             gust_str = f" G{wind_gusts}"
@@ -1929,9 +1947,9 @@ class WxCommand(BaseCommand):
                 result += gust_str
                 current_weather_length = self._count_display_width(result)
 
-        # Add precipitation probability if available and space allows
-        if precip_prob:
-            precip_str = f" Prob:{precip_prob}%"
+        # Add NOAA's precipitation probability if available and space allows
+        if precip_probability is not None:
+            precip_str = f" Prob:{precip_probability}%"
             if self._count_display_width(result + precip_str) + current_weather_length <= max_length:
                 result += precip_str
                 current_weather_length = self._count_display_width(result)
@@ -3276,37 +3294,6 @@ class WxCommand(BaseCommand):
 
         return ""
 
-    def extract_precip_chance(self, text: str) -> str:
-        """Extract numeric PoP, or estimate it from standard NWS wording."""
-        if not text:
-            return ""
-
-        # Look for patterns like "20% chance" or "chance of rain 30%"
-        precip_patterns = [
-            r'(\d+)%\s+chance',
-            r'chance\s+of\s+\w+\s+(\d+)%',
-            r'(\d+)%\s+probability',
-            r'probability\s+of\s+\w+\s+(\d+)%'
-        ]
-
-        for pattern in precip_patterns:
-            match = re.search(pattern, text.lower())
-            if match:
-                return match.group(1)
-
-        # Fallback for NOAA summaries that provide a category but no number.
-        qualifier_fallbacks = (
-            (r"\bslight\s+chance\b", "20"),
-            (r"\b(?:chance|scattered)\b", "40"),
-            (r"\blikely\b", "60"),
-            (r"\bdefinite\b", "80"),
-        )
-        for pattern, probability in qualifier_fallbacks:
-            if re.search(pattern, text, re.IGNORECASE):
-                return probability
-
-        return ""
-
     def extract_high_low(self, text: str, units_str: str = "°F", night: Optional[bool] = None) -> str:
         """Extract high/low temperatures from forecast text; format via [Weather] templates.
 
@@ -3471,34 +3458,6 @@ class WxCommand(BaseCommand):
                 try:
                     if 0 <= int(vis_val) <= 20:
                         return vis_val
-                except ValueError:
-                    continue
-
-        return ""
-
-    def extract_precip_probability(self, text: str) -> str:
-        """Extract precipitation probability from forecast text"""
-        if not text:
-            return ""
-
-        # Look for precipitation probability patterns
-        precip_prob_patterns = [
-            r'(\d+)%\s+chance\s+of\s+(?:rain|precipitation|showers)',
-            r'chance\s+of\s+(?:rain|precipitation|showers)\s+(\d+)%',
-            r'(\d+)%\s+probability\s+of\s+(?:rain|precipitation|showers)',
-            r'probability\s+of\s+(?:rain|precipitation|showers)\s+(\d+)%',
-            r'(\d+)%\s+chance',
-            r'chance\s+(\d+)%'
-        ]
-
-        for pattern in precip_prob_patterns:
-            match = re.search(pattern, text.lower())
-            if match:
-                prob_val = match.group(1)
-                # Validate probability (0-100%)
-                try:
-                    if 0 <= int(prob_val) <= 100:
-                        return prob_val
                 except ValueError:
                     continue
 
@@ -3770,6 +3729,11 @@ class WxCommand(BaseCommand):
             except (ValueError, TypeError):
                 pass
         return self.abbreviate_noaa(name)
+
+    @staticmethod
+    def _noaa_period_precip_probability(period: dict):
+        probability = period.get('probabilityOfPrecipitation')
+        return probability.get('value') if isinstance(probability, dict) else None
 
     # Phrase-level replacements applied before generic word abbreviation.
     # Keep this list ordered from most-specific to least-specific.

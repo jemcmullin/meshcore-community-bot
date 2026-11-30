@@ -5,13 +5,15 @@ Terminal Area Forecast (TAF)-style weather command.
 Produces a compact multi-period forecast string resembling an aviation TAF using
 NOAA forecast periods obtained via geo lookup.  Each period is encoded as:
 
-  LOCATION DDHHZ WIND VIS WX CLOUDS TEMP | NEXT_PERIOD ...
+  LOCATION PERIOD WIND WX CLOUD TEMP [PROB]
 
 Example output:
-  DENVER FM0600Z 27012KT 10SM SCT BKN 22C | TONIGHT 15C -RA | TOMORROW 28C SKC
+  DENVER TODAY SW@12mph -RA SCT 72F
+  NIGHT NE@08mph -RA BKN 55F
+  TMRW SKC 80F
 
 Because mesh radio messages are length-constrained the output is deliberately
-terse: one current period plus up to two look-ahead periods, space-separated.
+terse: one current period plus up to three look-ahead periods, each on its own line.
 """
 
 import math
@@ -72,8 +74,8 @@ class WxTafCommand(BaseCommand):
             return None
         return None
 
-    def _parse_speed_to_kts(self, value, use_high: bool = False) -> int:
-        """Parse a speed value to knots.
+    def _parse_speed_to_mph(self, value, use_high: bool = False) -> int:
+        """Parse a speed value to miles per hour.
 
         NOAA windSpeed fields often come as range strings like "12 to 18 mph".
         When *use_high* is True the upper bound is used (useful for gusts); otherwise
@@ -83,17 +85,17 @@ class WxTafCommand(BaseCommand):
             return 0
         try:
             if isinstance(value, (int, float)):
-                return int(round(float(value) * 0.868976))  # mph → kts
+                return int(round(float(value)))
             s = str(value).strip().lower()
             # Determine unit factor
             if 'kt' in s or 'knot' in s:
-                factor = 1.0
+                factor = 1.15078
             elif 'km/h' in s or 'kph' in s:
-                factor = 0.539957
+                factor = 0.621371
             elif 'm/s' in s or 'mps' in s:
-                factor = 1.94384
+                factor = 2.23694
             else:
-                factor = 0.868976  # assume mph
+                factor = 1.0  # assume mph
             # Find all numeric values (handles "12 to 18 mph")
             nums = re.findall(r'\d+(?:\.\d+)?', s)
             if not nums:
@@ -130,35 +132,104 @@ class WxTafCommand(BaseCommand):
                 return self._round_wind_dir_degrees(dirs[token])
         return None
 
+    def _wind_direction_abbreviation(self, value) -> Optional[str]:
+        if value is None:
+            return None
+        direction = str(value).strip().upper()
+        if not direction:
+            return None
+
+        compass_directions = (
+            'N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
+            'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW',
+        )
+        if direction in compass_directions:
+            return direction
+
+        full_directions = {
+            'NORTH-NORTHWEST': 'NNW', 'NORTH NORTHWEST': 'NNW',
+            'NORTH-NORTHEAST': 'NNE', 'NORTH NORTHEAST': 'NNE',
+            'SOUTH-SOUTHWEST': 'SSW', 'SOUTH SOUTHWEST': 'SSW',
+            'SOUTH-SOUTHEAST': 'SSE', 'SOUTH SOUTHEAST': 'SSE',
+            'EAST-NORTHEAST': 'ENE', 'EAST NORTHEAST': 'ENE',
+            'EAST-SOUTHEAST': 'ESE', 'EAST SOUTHEAST': 'ESE',
+            'WEST-NORTHWEST': 'WNW', 'WEST NORTHWEST': 'WNW',
+            'WEST-SOUTHWEST': 'WSW', 'WEST SOUTHWEST': 'WSW',
+            'NORTHWEST': 'NW', 'NORTHEAST': 'NE',
+            'SOUTHWEST': 'SW', 'SOUTHEAST': 'SE',
+            'NORTH': 'N', 'SOUTH': 'S', 'EAST': 'E', 'WEST': 'W',
+        }
+        for full_direction in sorted(full_directions, key=len, reverse=True):
+            if full_direction in direction:
+                return full_directions[full_direction]
+
+        degrees = self._parse_wind_dir_deg(value)
+        if degrees is None:
+            return None
+        index = int(((degrees % 360) + 11.25) // 22.5) % len(compass_directions)
+        return compass_directions[index]
+
     def _wind_field(self, direction, speed_raw, gust_raw=None) -> str:
         # Use lower bound of range strings for sustained speed, upper for gusts
-        kts = self._parse_speed_to_kts(speed_raw, use_high=False)
-        if kts == 0:
+        mph = self._parse_speed_to_mph(speed_raw, use_high=False)
+        if mph < 3:
             return 'CALM'
-        deg = self._parse_wind_dir_deg(direction)
-        is_vrb = direction is None or 'variable' in str(direction).lower()
-        dir_part = 'VRB' if is_vrb or deg is None else f"{deg:03d}"
+        direction_label = self._wind_direction_abbreviation(direction)
+        is_vrb = direction is None or 'variable' in str(direction).lower() or 'vrb' in str(direction).lower()
+        dir_part = 'VRB' if is_vrb or direction_label is None else direction_label
         # If no explicit gust value, try using high end of speed range as gust
-        gust_kts = self._parse_speed_to_kts(gust_raw)
-        if gust_kts == 0 and speed_raw is not None:
-            high_kts = self._parse_speed_to_kts(speed_raw, use_high=True)
-            if high_kts > kts:
-                gust_kts = high_kts
-        if gust_kts > kts + 5 and gust_kts > 15:
-            return f"{dir_part}@{kts:02d}G{gust_kts:02d}kt"
-        return f"{dir_part}@{kts:02d}kt"
+        gust_mph = self._parse_speed_to_mph(gust_raw)
+        if gust_mph == 0 and speed_raw is not None:
+            high_mph = self._parse_speed_to_mph(speed_raw, use_high=True)
+            if high_mph > mph:
+                gust_mph = high_mph
+        if gust_mph > mph + 6 and gust_mph > 17:
+            return f"{dir_part}@{mph:02d}G{gust_mph:02d}mph"
+        return f"{dir_part}@{mph:02d}mph"
 
-    def _cloud_field(self, short_forecast: str) -> str:
-        s = short_forecast.lower()
-        if 'clear' in s or 'sunny' in s:
-            return 'SKC'
-        if 'few' in s or 'partly' in s:
+    @staticmethod
+    def _cloud_field(short_forecast: str, weather_codes: str = '') -> str:
+        s = (short_forecast or '').lower()
+        precipitation_codes = ('DZ', 'RA', 'SN', 'SG', 'IC', 'PL', 'GR', 'GS', 'UP')
+        has_precipitation = any(code in weather_codes for code in precipitation_codes)
+
+        if 'mostly' in s and ('clear' in s or 'sunny' in s):
+            return 'FEW'
+        if 'few' in s:
+            return 'FEW'
+        if 'partly' in s:
             return 'SCT'
-        if 'mostly cloudy' in s or 'mostly' in s:
+        if 'mostly' in s or 'intermittent clouds' in s:
             return 'BKN'
         if 'overcast' in s or 'cloudy' in s:
             return 'OVC'
+        if 'clear' in s or 'sunny' in s:
+            return '' if has_precipitation else 'SKC'
         return ''
+
+    @staticmethod
+    def _period_label(period: str) -> str:
+        if not period:
+            return ''
+        name = period.upper()
+        label_map = {
+            'TODAY': 'TODAY',
+            'THIS AFTERNOON': 'AFTN',
+            'THIS MORNING': 'MORN',
+            'THIS EVENING': 'EVE',
+            'TONIGHT': 'NIGHT',
+            'OVERNIGHT': 'OVNT',
+            'TOMORROW': 'TMRW',
+            'TOMORROW NIGHT': 'TMRW NGT',
+            'MONDAY': 'MON', 'MONDAY NIGHT': 'MON NGT',
+            'TUESDAY': 'TUE', 'TUESDAY NIGHT': 'TUE NGT',
+            'WEDNESDAY': 'WED', 'WEDNESDAY NIGHT': 'WED NGT',
+            'THURSDAY': 'THU', 'THURSDAY NIGHT': 'THU NGT',
+            'FRIDAY': 'FRI', 'FRIDAY NIGHT': 'FRI NGT',
+            'SATURDAY': 'SAT', 'SATURDAY NIGHT': 'SAT NGT',
+            'SUNDAY': 'SUN', 'SUNDAY NIGHT': 'SUN NGT',
+        }
+        return label_map.get(name, name[:6])
 
     @staticmethod
     def _precip_prob_greater_than_X(period: Optional[dict], threshold: float = 40.0) -> bool:
@@ -305,24 +376,8 @@ class WxTafCommand(BaseCommand):
         """Encode one NOAA forecast period into a compact TAF-like token string."""
         tokens = []
 
-        # Period label (THIS AFTERNOON → AFTN, TONIGHT → NGT, weekday → MON etc.)
-        name = (period.get('name') or '').upper()
-        label_map = {
-            'THIS AFTERNOON': 'AFTN',
-            'THIS MORNING': 'MORN',
-            'TONIGHT': 'NIGHT',
-            'OVERNIGHT': 'OVNT',
-            'TOMORROW': 'TMRW',
-            'TOMORROW NIGHT': 'TMRW NGT',
-            'MONDAY': 'MON', 'MONDAY NIGHT': 'MON NGT',
-            'TUESDAY': 'TUE', 'TUESDAY NIGHT': 'TUE NGT',
-            'WEDNESDAY': 'WED', 'WEDNESDAY NIGHT': 'WED NGT',
-            'THURSDAY': 'THU', 'THURSDAY NIGHT': 'THU NGT',
-            'FRIDAY': 'FRI', 'FRIDAY NIGHT': 'FRI NGT',
-            'SATURDAY': 'SAT', 'SATURDAY NIGHT': 'SAT NGT',
-            'SUNDAY': 'SUN', 'SUNDAY NIGHT': 'SUN NGT',
-        }
-        label = label_map.get(name, name[:6] if name else '')
+        # Period label (e.g. THIS AFTERNOON → AFTN, TONIGHT → NIGHT).
+        label = self._period_label(period.get('name') or '')
         if label:
             tokens.append(label)
 
@@ -337,7 +392,7 @@ class WxTafCommand(BaseCommand):
 
         short = period.get('shortForecast', '')
         wx = self._wx_codes(short, period)
-        cloud = self._cloud_field(short)
+        cloud = self._cloud_field(short, wx)
         if wx:
             tokens.append(wx)
         if cloud:
@@ -460,6 +515,9 @@ class WxTafCommand(BaseCommand):
         # Current period
         current = periods[0]
         current_tokens = []
+        current_label = self._period_label(current.get('name') or '')
+        if current_label:
+            current_tokens.append(current_label)
 
         # Wind: prefer observation gust over period windGust
         obs_gust_raw = obs.get('wind_gusts')  # mph string from observation
@@ -470,7 +528,7 @@ class WxTafCommand(BaseCommand):
         )
         short = current.get('shortForecast', '')
         wx = self._wx_codes(short, current)
-        cloud = self._cloud_field(short)
+        cloud = self._cloud_field(short, wx)
         t_val = self._temp_c(current.get('temperature'), current.get('temperatureUnit', 'F'))
 
         if wf:

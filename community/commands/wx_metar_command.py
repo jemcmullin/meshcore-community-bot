@@ -7,10 +7,9 @@ compact METAR-like string from observation/point data where available. If requir
 data is missing it falls back to the regular human-friendly summary.
 
 Example METAR-like output:
-MESH123 061830Z 27012KT P6SM -RA 15/12 A3005
+MESH123 AFTN W@14mph P6SM -RA 15/12 A3005
     - Station: MESH123 (community station identifier)
-    - Time: 06th day 18:30Z
-    - Wind: 270° at 12 kt
+    - Wind: W (from the west) at 14 mph
     - Visibility: P6SM (>= 6 statute miles)
     - Weather: light rain (-RA)
     - Temp/Dew: 15/12 (°C or °F depending on configured units)
@@ -103,6 +102,7 @@ class WxMetarCommand(BaseCommand):
         label_map = {
             'THIS AFTERNOON': 'AFTN',
             'THIS MORNING': 'MORN',
+            'THIS EVENING': 'EVE',
             'TONIGHT': 'NIGHT',
             'OVERNIGHT': 'OVNT',
             'TOMORROW': 'TMRW',
@@ -147,6 +147,64 @@ class WxMetarCommand(BaseCommand):
             if token in dirs:
                 return cls._round_wind_dir_degrees(dirs[token])
         return None
+
+    @classmethod
+    def _wind_direction_abbreviation(cls, value) -> Optional[str]:
+        if value is None:
+            return None
+        direction = str(value).strip().upper()
+        if not direction:
+            return None
+
+        compass_directions = (
+            'N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
+            'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW',
+        )
+        if direction in compass_directions:
+            return direction
+
+        full_directions = {
+            'NORTH-NORTHWEST': 'NNW', 'NORTH NORTHWEST': 'NNW',
+            'NORTH-NORTHEAST': 'NNE', 'NORTH NORTHEAST': 'NNE',
+            'SOUTH-SOUTHWEST': 'SSW', 'SOUTH SOUTHWEST': 'SSW',
+            'SOUTH-SOUTHEAST': 'SSE', 'SOUTH SOUTHEAST': 'SSE',
+            'EAST-NORTHEAST': 'ENE', 'EAST NORTHEAST': 'ENE',
+            'EAST-SOUTHEAST': 'ESE', 'EAST SOUTHEAST': 'ESE',
+            'WEST-NORTHWEST': 'WNW', 'WEST NORTHWEST': 'WNW',
+            'WEST-SOUTHWEST': 'WSW', 'WEST SOUTHWEST': 'WSW',
+            'NORTHWEST': 'NW', 'NORTHEAST': 'NE',
+            'SOUTHWEST': 'SW', 'SOUTHEAST': 'SE',
+            'NORTH': 'N', 'SOUTH': 'S', 'EAST': 'E', 'WEST': 'W',
+        }
+        for full_direction in sorted(full_directions, key=len, reverse=True):
+            if full_direction in direction:
+                return full_directions[full_direction]
+
+        degrees = cls._parse_wind_dir_degrees(value)
+        if degrees is None:
+            return None
+        index = int(((degrees % 360) + 11.25) // 22.5) % len(compass_directions)
+        return compass_directions[index]
+
+    @staticmethod
+    def _infer_cloud_layer(short_forecast: str, weather_codes: str) -> str:
+        short = (short_forecast or '').lower()
+        precipitation_codes = ('DZ', 'RA', 'SN', 'SG', 'IC', 'PL', 'GR', 'GS', 'UP')
+        has_precipitation = any(code in weather_codes for code in precipitation_codes)
+
+        if 'mostly' in short and ('clear' in short or 'sunny' in short):
+            return 'FEW'
+        if 'few' in short:
+            return 'FEW'
+        if 'partly' in short:
+            return 'SCT'
+        if 'mostly' in short or 'intermittent clouds' in short:
+            return 'BKN'
+        if 'overcast' in short or 'cloudy' in short:
+            return 'OVC'
+        if 'clear' in short or 'sunny' in short:
+            return '' if has_precipitation else 'SKC'
+        return ''
 
     async def execute(self, message: MeshMessage) -> bool:
         content = message.content.strip()
@@ -239,6 +297,7 @@ class WxMetarCommand(BaseCommand):
 
         # Wind: prefer station observation fields, then fall back to first forecast period.
         period0 = periods[0] if periods and len(periods) > 0 else {}
+        period_label = self._period_label(period0.get('name', ''))
         wind_dir = (
             obs.get('wind_direction') or obs.get('wind_dir') or obs.get('wind_bearing')
             or period0.get('windDirection')
@@ -248,49 +307,49 @@ class WxMetarCommand(BaseCommand):
             or period0.get('windSpeed') or 0
         )
 
-        def parse_speed_to_kts(value) -> int:
+        def parse_speed_to_mph(value) -> int:
             if value is None:
                 return 0
             try:
                 # Bare numerics are treated as mph to match upstream observation parsing.
                 if isinstance(value, (int, float)):
-                    return int(round(float(value) * 0.868976))
+                    return int(round(float(value)))
                 s = str(value).strip().lower()
                 m = re.search(r'-?\d+(?:\.\d+)?', s)
                 if not m:
                     return 0
                 v = float(m.group(0))
                 if 'kt' in s or 'knot' in s:
-                    factor = 1.0
+                    factor = 1.15078
                 elif 'km/h' in s or 'kph' in s or ('km' in s and '/h' in s):
-                    factor = 0.539957
+                    factor = 0.621371
                 elif 'm/s' in s or 'mps' in s:
-                    factor = 1.94384
+                    factor = 2.23694
                 else:
-                    factor = 0.868976  # mph
+                    factor = 1.0  # mph
                 return int(round(v * factor))
             except Exception:
                 return 0
 
-        wind_kts = parse_speed_to_kts(wind_speed_raw)
-        wind_dir_int = self._parse_wind_dir_degrees(wind_dir)
+        wind_mph = parse_speed_to_mph(wind_speed_raw)
+        wind_dir_label = self._wind_direction_abbreviation(wind_dir)
 
-        # METAR wind format: DDDSSKT or VRBSSKT; include gusts if present.
+        # Include gusts if present.
         gust_raw = (
             obs.get('wind_gust') or obs.get('wind_gust_mph') or obs.get('wind_gust_kph')
             or obs.get('wind_gusts') or period0.get('windGust')
         )
-        gust_kts = parse_speed_to_kts(gust_raw)
-        if wind_kts == 0:
+        gust_mph = parse_speed_to_mph(gust_raw)
+        if wind_mph < 3:
             wind_field = 'CALM'
         else:
             is_variable = wind_dir is None or 'variable' in str(wind_dir).lower() or 'vrb' in str(wind_dir).lower()
-            dir_part = 'VRB' if is_variable or wind_dir_int is None else f"{wind_dir_int:03d}"
-            wind_field = f"{dir_part}@{wind_kts:02d}kt"
-            # Sanity check: gusts max 2.5× base wind or 55kt absolute (caps conversion errors from NOAA data format)
-            max_realistic_gust = max(wind_kts + 40, int(wind_kts * 2.5))
-            if gust_kts > wind_kts + 5 and gust_kts > 11 and gust_kts <= min(max_realistic_gust, 75):
-                wind_field = f"{dir_part}@{wind_kts:02d}G{gust_kts:02d}kt"
+            dir_part = 'VRB' if is_variable or wind_dir_label is None else wind_dir_label
+            wind_field = f"{dir_part}@{wind_mph:02d}mph"
+            # Keep gust sanity limits equivalent to the previous knot-based thresholds.
+            max_realistic_gust_mph = max(wind_mph + 46, int(wind_mph * 2.5))
+            if gust_mph > wind_mph + 6 and gust_mph > 13 and gust_mph <= min(max_realistic_gust_mph, 86):
+                wind_field = f"{dir_part}@{wind_mph:02d}G{gust_mph:02d}mph"
 
         # Temperature / Dew point: preserve source units and omit missing values.
         temp = obs.get('temperature') or obs.get('temp') or obs.get('air_temperature')
@@ -504,22 +563,13 @@ class WxMetarCommand(BaseCommand):
         except Exception:
             alt_field = ''
 
-        # Clouds: try to infer basic layer (SKC/FEW/SCT/BKN/OVC) from shortForecast
-        cloud_layer = ''
-        try:
-            short = periods[0].get('shortForecast','').lower() if periods and len(periods) > 0 else ''
-            if 'clear' in short or 'sunny' in short:
-                cloud_layer = 'SKC'
-            elif 'few' in short or 'partly' in short:
-                cloud_layer = 'SCT'
-            elif 'mostly' in short or 'intermittent clouds' in short:
-                cloud_layer = 'BKN'
-            elif 'overcast' in short or 'cloudy' in short:
-                cloud_layer = 'OVC'
-        except Exception:
-            cloud_layer = ''
+        # Clouds: omit SKC when precipitation codes are present.
+        short = periods[0].get('shortForecast', '') if periods and len(periods) > 0 else ''
+        cloud_layer = self._infer_cloud_layer(short, wx_codes)
 
         parts_out = [station]
+        if period_label:
+            parts_out.append(period_label)
         # time_str temporarily omitted from METAR output
         # if time_str:
         #     parts_out.append(time_str)
@@ -581,7 +631,7 @@ class WxMetarCommand(BaseCommand):
             pass
 
         # If not enough data, fall back to human-friendly summary
-        if (not obs or (t_val is None and d_val is None and wind_kts == 0 and not alt_field)):
+        if (not obs or (t_val is None and d_val is None and wind_mph < 3 and not alt_field)):
             try:
                 human = await self._wx.get_weather_for_location(f"{lat},{lon}", 'coordinates', message=message)
                 await self.send_response(message, human)
