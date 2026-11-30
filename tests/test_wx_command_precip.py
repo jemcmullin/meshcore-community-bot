@@ -24,7 +24,7 @@ def _command_with_periods(periods):
 
 @pytest.mark.parametrize(
     ('api_probability', 'expected_probability'),
-    [(None, None), (35, '35%')],
+    [(None, None), (0, None), (35, '35%')],
 )
 def test_default_forecast_uses_only_noaa_period_probability(
     api_probability, expected_probability
@@ -52,7 +52,7 @@ def test_default_forecast_uses_only_noaa_period_probability(
 
 @pytest.mark.parametrize(
     ('api_probability', 'expected_probability'),
-    [(None, None), (35, 'Prob:35%')],
+    [(None, None), (0, None), (35, 'Prob:35%')],
 )
 def test_additional_period_uses_only_noaa_period_probability(
     api_probability, expected_probability
@@ -88,7 +88,7 @@ def test_additional_period_uses_only_noaa_period_probability(
 
 @pytest.mark.parametrize(
     ('api_probability', 'expected_probability'),
-    [(None, None), (25, '25%')],
+    [(None, None), (0, None), (25, '25%')],
 )
 def test_hourly_forecast_uses_only_noaa_period_probability(
     api_probability, expected_probability

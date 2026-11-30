@@ -23,6 +23,11 @@ def test_wind_field_converts_knots_to_mph_and_keeps_gusts():
     assert command._wind_field('SW', '10 kt') == 'SW@12mph'
 
 
+def test_lookahead_period_keeps_calm_wind():
+    command = WxTafCommand.__new__(WxTafCommand)
+    assert command._encode_period({'name': 'Tonight', 'windSpeed': '2 mph'}) == 'NIGHT CALM'
+
+
 def test_period_labels_are_used_for_current_and_lookahead_names():
     assert WxTafCommand._period_label('Today') == 'TODAY'
     assert WxTafCommand._period_label('This Evening') == 'EVE'

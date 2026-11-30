@@ -172,7 +172,7 @@ class WxTafCommand(BaseCommand):
     def _wind_field(self, direction, speed_raw, gust_raw=None) -> str:
         # Use lower bound of range strings for sustained speed, upper for gusts
         mph = self._parse_speed_to_mph(speed_raw, use_high=False)
-        if mph < 3:
+        if mph < 4:
             return 'CALM'
         direction_label = self._wind_direction_abbreviation(direction)
         is_vrb = direction is None or 'variable' in str(direction).lower() or 'vrb' in str(direction).lower()
@@ -387,7 +387,7 @@ class WxTafCommand(BaseCommand):
                 period.get('windSpeed'),
                 gust_raw=period.get('windGust'),
             )
-            if wf and wf != 'CALM':
+            if wf:
                 tokens.append(wf)
 
         short = period.get('shortForecast', '')

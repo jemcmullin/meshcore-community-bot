@@ -1116,7 +1116,7 @@ class WxCommand(BaseCommand):
             weather = self._add_period_details(weather, detailed_forecast, 0, max_length=current_period_max, observation_data=observation_data)
 
             # Also add NOAA's precipitation probability if available.
-            if precip_chance is not None and self._count_display_width(weather) < current_period_max:
+            if precip_chance is not None and precip_chance > 0 and self._count_display_width(weather) < current_period_max:
                 weather += f" 🌦️{precip_chance}%"
 
             # Also add UV index if available (not in helper function)
@@ -1948,7 +1948,7 @@ class WxCommand(BaseCommand):
                 current_weather_length = self._count_display_width(result)
 
         # Add NOAA's precipitation probability if available and space allows
-        if precip_probability is not None:
+        if precip_probability is not None and precip_probability > 0:
             precip_str = f" Prob:{precip_probability}%"
             if self._count_display_width(result + precip_str) + current_weather_length <= max_length:
                 result += precip_str

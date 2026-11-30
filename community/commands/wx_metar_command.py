@@ -340,7 +340,7 @@ class WxMetarCommand(BaseCommand):
             or obs.get('wind_gusts') or period0.get('windGust')
         )
         gust_mph = parse_speed_to_mph(gust_raw)
-        if wind_mph < 3:
+        if wind_mph < 4:
             wind_field = 'CALM'
         else:
             is_variable = wind_dir is None or 'variable' in str(wind_dir).lower() or 'vrb' in str(wind_dir).lower()
@@ -631,7 +631,7 @@ class WxMetarCommand(BaseCommand):
             pass
 
         # If not enough data, fall back to human-friendly summary
-        if (not obs or (t_val is None and d_val is None and wind_mph < 3 and not alt_field)):
+        if (not obs or (t_val is None and d_val is None and wind_mph < 4 and not alt_field)):
             try:
                 human = await self._wx.get_weather_for_location(f"{lat},{lon}", 'coordinates', message=message)
                 await self.send_response(message, human)
