@@ -8,8 +8,8 @@ NOAA forecast periods obtained via geo lookup.  Each period is encoded as:
   LOCATION PERIOD WIND WX CLOUD TEMP [PROB]
 
 Example output:
-  DENVER TODAY SW@12mph -RA SCT 72F
-  NIGHT NE@08mph -RA BKN 55F
+  DENVER TODAY SW@12 -RA SCT 72F
+  NIGHT NE@8 -RA BKN 55F
   TMRW SKC 80F
 
 Because mesh radio messages are length-constrained the output is deliberately
@@ -173,7 +173,7 @@ class WxTafCommand(BaseCommand):
         # Use lower bound of range strings for sustained speed, upper for gusts
         mph = self._parse_speed_to_mph(speed_raw, use_high=False)
         if mph < 4:
-            return 'CALM'
+            return 'Calm'
         direction_label = self._wind_direction_abbreviation(direction)
         is_vrb = direction is None or 'variable' in str(direction).lower() or 'vrb' in str(direction).lower()
         dir_part = 'VRB' if is_vrb or direction_label is None else direction_label
@@ -184,8 +184,8 @@ class WxTafCommand(BaseCommand):
             if high_mph > mph:
                 gust_mph = high_mph
         if gust_mph > mph + 6 and gust_mph > 17:
-            return f"{dir_part}@{mph:02d}G{gust_mph:02d}mph"
-        return f"{dir_part}@{mph:02d}mph"
+            return f"{dir_part}@{mph}G{gust_mph}"
+        return f"{dir_part}@{mph}"
 
     @staticmethod
     def _cloud_field(short_forecast: str, weather_codes: str = '') -> str:

@@ -19,6 +19,22 @@ def test_wind_direction_abbreviation(direction, expected):
 
 
 @pytest.mark.parametrize(
+    ('direction', 'expected'),
+    [
+        ('SW', 'SW@8'),
+        ('variable', 'VRB@8'),
+        (225, 'SW@8'),
+    ],
+)
+def test_wind_field_omits_mph_and_leading_zero(direction, expected):
+    assert WxMetarCommand._format_wind_field(direction, 8, 0) == expected
+
+
+def test_wind_field_formats_gust_without_mph_or_leading_zero():
+    assert WxMetarCommand._format_wind_field('SW', 8, 22) == 'SW@8G22'
+
+
+@pytest.mark.parametrize(
     ('short_forecast', 'weather_codes', 'expected'),
     [
         ('Sunny', '', 'SKC'),

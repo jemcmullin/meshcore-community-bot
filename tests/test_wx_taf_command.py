@@ -12,15 +12,15 @@ from community.commands.wx_taf_command import WxTafCommand
         (270, 'W'),
     ],
 )
-def test_wind_field_uses_mph_and_compass_direction(direction, expected):
+def test_wind_field_uses_unpadded_mph_and_compass_direction(direction, expected):
     command = WxTafCommand.__new__(WxTafCommand)
-    assert command._wind_field(direction, '8 mph') == f'{expected}@08mph'
+    assert command._wind_field(direction, '8 mph') == f'{expected}@8'
 
 
 def test_wind_field_converts_knots_to_mph_and_keeps_gusts():
     command = WxTafCommand.__new__(WxTafCommand)
-    assert command._wind_field('SW', '12 to 22 mph') == 'SW@12G22mph'
-    assert command._wind_field('SW', '10 kt') == 'SW@12mph'
+    assert command._wind_field('SW', '12 to 22 mph') == 'SW@12G22'
+    assert command._wind_field('SW', '10 kt') == 'SW@12'
 
 
 def test_lookahead_period_keeps_calm_wind():

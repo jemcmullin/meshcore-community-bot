@@ -7,7 +7,7 @@ compact METAR-like string from observation/point data where available. If requir
 data is missing it falls back to the regular human-friendly summary.
 
 Example METAR-like output:
-MESH123 AFTN W@14mph P6SM -RA 15/12 A3005
+MESH123 AFTN W@14 P6SM -RA 15/12 A3005
     - Station: MESH123 (community station identifier)
     - Wind: W (from the west) at 14 mph
     - Visibility: P6SM (>= 6 statute miles)
@@ -186,6 +186,19 @@ class WxMetarCommand(BaseCommand):
         index = int(((degrees % 360) + 11.25) // 22.5) % len(compass_directions)
         return compass_directions[index]
 
+    @classmethod
+    def _format_wind_field(cls, direction, wind_mph: int, gust_mph: int) -> str:
+        if wind_mph < 4:
+            return 'Calm'
+
+        direction_label = cls._wind_direction_abbreviation(direction)
+        is_variable = direction is None or 'variable' in str(direction).lower() or 'vrb' in str(direction).lower()
+        dir_part = 'VRB' if is_variable or direction_label is None else direction_label
+        max_realistic_gust_mph = max(wind_mph + 46, int(wind_mph * 2.5))
+        if gust_mph > wind_mph + 6 and gust_mph > 13 and gust_mph <= min(max_realistic_gust_mph, 86):
+            return f"{dir_part}@{wind_mph}G{gust_mph}"
+        return f"{dir_part}@{wind_mph}"
+
     @staticmethod
     def _infer_cloud_layer(short_forecast: str, weather_codes: str) -> str:
         short = (short_forecast or '').lower()
@@ -332,7 +345,6 @@ class WxMetarCommand(BaseCommand):
                 return 0
 
         wind_mph = parse_speed_to_mph(wind_speed_raw)
-        wind_dir_label = self._wind_direction_abbreviation(wind_dir)
 
         # Include gusts if present.
         gust_raw = (
@@ -340,16 +352,7 @@ class WxMetarCommand(BaseCommand):
             or obs.get('wind_gusts') or period0.get('windGust')
         )
         gust_mph = parse_speed_to_mph(gust_raw)
-        if wind_mph < 4:
-            wind_field = 'CALM'
-        else:
-            is_variable = wind_dir is None or 'variable' in str(wind_dir).lower() or 'vrb' in str(wind_dir).lower()
-            dir_part = 'VRB' if is_variable or wind_dir_label is None else wind_dir_label
-            wind_field = f"{dir_part}@{wind_mph:02d}mph"
-            # Keep gust sanity limits equivalent to the previous knot-based thresholds.
-            max_realistic_gust_mph = max(wind_mph + 46, int(wind_mph * 2.5))
-            if gust_mph > wind_mph + 6 and gust_mph > 13 and gust_mph <= min(max_realistic_gust_mph, 86):
-                wind_field = f"{dir_part}@{wind_mph:02d}G{gust_mph:02d}mph"
+        wind_field = self._format_wind_field(wind_dir, wind_mph, gust_mph)
 
         # Temperature / Dew point: preserve source units and omit missing values.
         temp = obs.get('temperature') or obs.get('temp') or obs.get('air_temperature')
