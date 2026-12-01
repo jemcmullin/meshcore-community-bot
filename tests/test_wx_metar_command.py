@@ -1,3 +1,8 @@
+import asyncio
+import configparser
+import re
+from types import SimpleNamespace
+
 import pytest
 
 from community.commands.wx_metar_command import WxMetarCommand
@@ -54,3 +59,44 @@ def test_cloud_layer_maps_forecast_categories_and_suppresses_skc_for_precipitati
     short_forecast, weather_codes, expected
 ):
     assert WxMetarCommand._infer_cloud_layer(short_forecast, weather_codes) == expected
+
+
+@pytest.mark.parametrize(
+    ('pressure', 'expected'),
+    [
+        ('1051', 'P:Very High'),
+        ('1030', 'P:High'),
+        ('1015', 'P:Avg'),
+        ('1000', 'P:Low'),
+        ('980', 'P:Very Low'),
+    ],
+)
+def test_execute_reports_interpreted_pressure_instead_of_altimeter(pressure, expected):
+    class WeatherProvider:
+        def get_noaa_weather(self, lat, lon, return_periods):
+            return [], {'properties': {}}
+
+        def get_observation_data(self, points):
+            return {
+                'temperature': '15',
+                'temperature_unit': 'C',
+                'pressure': pressure,
+            }
+
+    config = configparser.ConfigParser()
+    config['Weather'] = {'temperature_unit': 'celsius'}
+    command = object.__new__(WxMetarCommand)
+    command.bot = SimpleNamespace(config=config)
+    command._wx = WeatherProvider()
+    responses = []
+
+    async def capture_response(message, response):
+        responses.append(response)
+
+    command.send_response = capture_response
+    message = SimpleNamespace(content='wxmetar 47.6,-122.3')
+
+    asyncio.run(command.execute(message))
+
+    assert expected in responses[0]
+    assert re.search(r'\bA\d{4}\b', responses[0]) is None

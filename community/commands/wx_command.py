@@ -1873,21 +1873,22 @@ class WxCommand(BaseCommand):
             self.logger.error(f"Error formatting {num_days}-day forecast: {e}")
             return self.translate('commands.wx.multiday_error', num_days=num_days)
 
-    def _pressure_label(self, input) -> str:
+    @staticmethod
+    def _pressure_label(input) -> str:
         try:
             value = float(input)
         except:
             return "parse_error"
         
         if value > 1050:
-            return "Very High"
+            return "VeryHigh"
         if value > 1020:
             return "High"
         if value > 1010:
             return "Avg"
         if value > 990:
             return "Low"
-        return "Very Low"
+        return "VeryLow"
 
 
     def _add_period_details(

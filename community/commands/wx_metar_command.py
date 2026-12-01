@@ -7,13 +7,13 @@ compact METAR-like string from observation/point data where available. If requir
 data is missing it falls back to the regular human-friendly summary.
 
 Example METAR-like output:
-MESH123 AFTN W@14 P6SM -RA 15/12 A3005
+MESH123 AFTN W@14 P6SM -RA 15/12 P:Avg
     - Station: MESH123 (community station identifier)
     - Wind: W (from the west) at 14 mph
     - Visibility: P6SM (>= 6 statute miles)
     - Weather: light rain (-RA)
     - Temp/Dew: 15/12 (°C or °F depending on configured units)
-    - Altimeter: 30.05 inHg (A3005)
+    - Pressure: interpreted barometric pressure (P:Avg)
 """
 
 from datetime import datetime
@@ -23,6 +23,8 @@ from typing import Optional
 
 from modules.commands.base_command import BaseCommand
 from modules.models import MeshMessage
+
+from .wx_command import WxCommand as CommunityWxCommand
 
 # Import the upstream WxCommand to reuse its data-fetching helpers
 try:
@@ -551,20 +553,11 @@ class WxMetarCommand(BaseCommand):
 
         wx_codes = to_wx_codes(weather_text)
 
-        # Pressure/Altimeter: prefer inHg (METAR Axxxx)
-        alt = obs.get('pressure_in') or obs.get('altimeter') or obs.get('pressure')
-        alt_field = ''
-        try:
-            if alt:
-                alt_v = float(alt)
-                if alt_v > 200:
-                    # provided as hPa -> convert to inHg
-                    alt_in = alt_v * 0.0295299830714
-                else:
-                    alt_in = float(alt_v)
-                alt_field = f"A{int(round(alt_in * 100)):04d}"
-        except Exception:
-            alt_field = ''
+        pressure = obs.get('pressure')
+        pressure_field = (
+            f"P:{CommunityWxCommand._pressure_label(pressure)}"
+            if pressure else ''
+        )
 
         # Clouds: omit SKC when precipitation codes are present.
         short = periods[0].get('shortForecast', '') if periods and len(periods) > 0 else ''
@@ -586,8 +579,8 @@ class WxMetarCommand(BaseCommand):
             parts_out.append(cloud_layer)
         if temp_dew_field:
             parts_out.append(temp_dew_field)
-        if alt_field:
-            parts_out.append(alt_field)
+        if pressure_field:
+            parts_out.append(pressure_field)
 
         metar = ' '.join([p for p in parts_out if p])
 
@@ -634,7 +627,7 @@ class WxMetarCommand(BaseCommand):
             pass
 
         # If not enough data, fall back to human-friendly summary
-        if (not obs or (t_val is None and d_val is None and wind_mph < 4 and not alt_field)):
+        if (not obs or (t_val is None and d_val is None and wind_mph < 4 and not pressure_field)):
             try:
                 human = await self._wx.get_weather_for_location(f"{lat},{lon}", 'coordinates', message=message)
                 await self.send_response(message, human)
