@@ -271,7 +271,7 @@ class WxTafCommand(BaseCommand):
             codes.append('FU')
         if 'dust' in sl or 'sand' in sl:
             codes.append('DU')
-        return (intensity + ''.join(codes)) if codes else ''
+        return (intensity + '/'.join(codes)) if codes else ''
 
     def _prob_field(self, period: dict, wx_codes: str) -> str:
         if not wx_codes or not any(c in wx_codes for c in ['TS', 'RA', 'SN', 'DZ']):

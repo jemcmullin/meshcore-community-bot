@@ -25,13 +25,25 @@ def test_wind_field_converts_knots_to_mph_and_keeps_gusts():
 
 def test_lookahead_period_keeps_calm_wind():
     command = WxTafCommand.__new__(WxTafCommand)
-    assert command._encode_period({'name': 'Tonight', 'windSpeed': '2 mph'}) == 'NIGHT CALM'
+    assert command._encode_period({'name': 'Tonight', 'windSpeed': '2 mph'}) == 'NIGHT Calm'
 
 
 def test_period_labels_are_used_for_current_and_lookahead_names():
     assert WxTafCommand._period_label('Today') == 'TODAY'
     assert WxTafCommand._period_label('This Evening') == 'EVE'
     assert WxTafCommand._period_label('Tonight') == 'NIGHT'
+
+
+@pytest.mark.parametrize(
+    ('forecast', 'expected'),
+    [
+        ('Rain and Snow', 'RA/SN'),
+        ('Light Rain and Fog', '-RA/FG'),
+    ],
+)
+def test_wx_codes_separate_multiple_codes_with_slashes(forecast, expected):
+    command = WxTafCommand.__new__(WxTafCommand)
+    assert command._wx_codes(forecast) == expected
 
 
 @pytest.mark.parametrize(
