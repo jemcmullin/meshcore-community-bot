@@ -64,14 +64,14 @@ def test_cloud_layer_maps_forecast_categories_and_suppresses_skc_for_precipitati
 @pytest.mark.parametrize(
     ('pressure', 'expected'),
     [
-        ('1051', 'P:Very High'),
+        ('1051', 'P:VeryHigh'),
         ('1030', 'P:High'),
         ('1015', 'P:Avg'),
         ('1000', 'P:Low'),
-        ('980', 'P:Very Low'),
+        ('980', 'P:VeryLow'),
     ],
 )
-def test_execute_reports_interpreted_pressure_instead_of_altimeter(pressure, expected):
+def test_execute_formats_weather_codes_and_interpreted_pressure(pressure, expected):
     class WeatherProvider:
         def get_noaa_weather(self, lat, lon, return_periods):
             return [], {'properties': {}}
@@ -81,6 +81,7 @@ def test_execute_reports_interpreted_pressure_instead_of_altimeter(pressure, exp
                 'temperature': '15',
                 'temperature_unit': 'C',
                 'pressure': pressure,
+                'weather': 'Light rain and snow',
             }
 
     config = configparser.ConfigParser()
@@ -99,4 +100,5 @@ def test_execute_reports_interpreted_pressure_instead_of_altimeter(pressure, exp
     asyncio.run(command.execute(message))
 
     assert expected in responses[0]
+    assert '-RA/SN' in responses[0]
     assert re.search(r'\bA\d{4}\b', responses[0]) is None

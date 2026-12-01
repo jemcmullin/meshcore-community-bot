@@ -549,7 +549,7 @@ class WxMetarCommand(BaseCommand):
                 codes.append('SQ')
             if not codes:
                 return ''
-            return intensity + ''.join(codes)
+            return intensity + '/'.join(codes)
 
         wx_codes = to_wx_codes(weather_text)
 
